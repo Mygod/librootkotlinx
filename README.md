@@ -138,6 +138,12 @@ Other:
   [`ProcessOutputStream.fd`](https://android.googlesource.com/platform/libcore/+/android-6.0.0_r1/luni/src/main/java/java/lang/ProcessManager.java#371);
   this library first uses the public `FileInputStream`/`FileOutputStream` descriptor access when possible and keeps
   named-field reflection as the fallback for those API 23 stream classes.
+* The root shell opens the startup marker through `/proc/<app pid>/fd/<n>` without truncation and writes to it only
+  once its own descriptor reads as the launch's `pipe:[<inode>]`, so a root shell left over from an earlier launch
+  never writes into or truncates a descriptor that later reused the number. This assumes that procfs names pipe
+  descriptors after their shared pipefs inode, as
+  [`pipefs_dname`](https://android.googlesource.com/kernel/common/+/ef7460eabd6dc0cf87ee5ead6fd0d0b6c8c288f2/fs/pipe.c#721)
+  does.
 * `RootProcessBootstrap` starts from the base APK classpath, then asks the framework-created package context for the
   app class loader. That lets Android assemble base app code and native library paths through the normal package-loading
   path instead of duplicating `LoadedApk.makePaths(...)`.
@@ -153,5 +159,6 @@ The following Android system binaries or shell commands are assumed to be bundle
 
 * `/system/bin/su`, `/system/xbin/su`, `/sbin/su`, `/debug_ramdisk/su`, `/data/adb/ksu/bin/su`,
   `/data/adb/ap/bin/su`, or `su`;
-* `/system/bin/readlink -f` on API 26+ when root must finish resolving the app's `app_process` path;
+* `/system/bin/readlink`, to check the startup marker descriptor that the root shell opened, and `readlink -f` on
+  API 26+ when root must finish resolving the app's `app_process` path;
 * `mkdir`, `cp`, `chmod`, `printf`, and shell `exec`.

@@ -24,10 +24,12 @@ class RootProcessLauncherTest {
             for (name in values) System.clearProperty(name)
             assertEquals(
                 """
-                command exec 3>/proc/self/fd/3 || {
+                command exec 3>>/proc/self/fd/3 && marker_link="${'$'}(/system/bin/readlink /proc/${'$'}${'$'}/fd/3)" && [ "${'$'}marker_link" = 'pipe:[4567]' ] || {
+                  command exec 3>&-
                   (
                     id
                     ls -ld /proc/$appPid /proc/$appPid/fd /proc/self/fd/3
+                    printf 'fd3=%s expected=%s\n' "${'$'}marker_link" 'pipe:[4567]'
                     for ns in pid mnt; do
                       printf 'ns/%s self=%s app=%s\n' "${'$'}ns" "${'$'}(readlink /proc/self/ns/${'$'}ns)" "${'$'}(readlink /proc/$appPid/ns/${'$'}ns)"
                     done
@@ -52,6 +54,7 @@ class RootProcessLauncherTest {
                     packageCodePath = "/data/app/example/base.apk",
                     niceName = "example:root",
                     markerPath = "/proc/self/fd/3",
+                    markerInode = 4567,
                     ownershipSocketName = "ownership",
                     handoffAuthority = "authority",
                     handoffToken = "token",
@@ -74,6 +77,7 @@ class RootProcessLauncherTest {
             packageCodePath = "/data/app/example/base.apk",
             niceName = "example:root",
             markerPath = "/proc/self/fd/3",
+            markerInode = 4567,
             ownershipSocketName = "ownership",
             handoffAuthority = "authority",
             handoffToken = "token",
@@ -96,6 +100,7 @@ class RootProcessLauncherTest {
             packageCodePath = "/data/app/example/base.apk",
             niceName = "example:root",
             markerPath = "/proc/self/fd/3",
+            markerInode = 4567,
             ownershipSocketName = "ownership",
             handoffAuthority = "authority",
             handoffToken = "token",
