@@ -12,6 +12,7 @@ class RootProcessLauncherTest {
     @Test
     fun startupCommandUsesPhhRunconOnlyForExactPhhsuContext() {
         val userId = android.os.Process.myUid() / 100000    // PER_USER_RANGE
+        val appPid = android.os.Process.myPid()
         val values = arrayOf(
             DEBUG_PROPERTY_NAME,
             "kotlinx.coroutines.stacktrace.recovery",
@@ -23,7 +24,18 @@ class RootProcessLauncherTest {
             for (name in values) System.clearProperty(name)
             assertEquals(
                 """
-                command exec 3>/proc/self/fd/3 || { printf '%s\n' 'librootkotlinx: startup marker open failed' >&2; exit 100; }
+                command exec 3>/proc/self/fd/3 || {
+                  (
+                    id
+                    ls -ld /proc/$appPid /proc/$appPid/fd /proc/self/fd/3
+                    for ns in pid mnt; do
+                      printf 'ns/%s self=%s app=%s\n' "${'$'}ns" "${'$'}(readlink /proc/self/ns/${'$'}ns)" "${'$'}(readlink /proc/$appPid/ns/${'$'}ns)"
+                    done
+                    while IFS= read -r line; do case "${'$'}line" in CapEff:*) printf '%s\n' "${'$'}line" ;; esac; done </proc/self/status
+                    while IFS= read -r line; do case "${'$'}line" in *' /proc '*) printf '%s\n' "${'$'}line" ;; esac; done </proc/self/mountinfo
+                  ) >&2
+                  { printf '%s\n' 'librootkotlinx: startup marker open failed' >&2; exit 100; }
+                }
                 if [ "${'$'}(id -Z 2>/dev/null)" = "u:r:phhsu_daemon:s0" ] && runcon u:r:su:s0 true 2>/dev/null; then
                   phh_runcon=1
                 fi

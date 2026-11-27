@@ -213,10 +213,28 @@ internal class RootProcessLauncher(
                 niceName = niceName,
             )
             val args = " $packageName $userId $ownershipSocketName $handoffAuthority $handoffToken"
+            val appProc = "/proc/${android.os.Process.myPid()}"
             return buildString {
                 // command removes exec's special-builtin failure semantics, so a redirection error reaches the handler.
-                appendLine("command exec 3>$markerPath || " +
-                        RootProcessExit.STARTUP_MARKER_OPEN_FAILED.shellFailureCommand)
+                appendLine("command exec 3>$markerPath || {")
+                // Failure-only diagnostics for an unopenable marker, written to stderr so that they reach the startup
+                // exit failure message: credentials, app procfs visibility, namespaces, effective capabilities, and the
+                // /proc mount options (hidepid). They run in a subshell before the unchanged failure command, so
+                // nothing they run into can change its exit status; /proc/self reads are filtered with mksh builtins.
+                appendLine("  (")
+                appendLine("    id")
+                appendLine("    ls -ld $appProc $appProc/fd $markerPath")
+                appendLine("    for ns in pid mnt; do")
+                appendLine($$"      printf 'ns/%s self=%s app=%s\\n' \"$ns\" \"$(readlink /proc/self/ns/$ns)\" " +
+                        $$"\"$(readlink $${appProc}/ns/$ns)\"")
+                appendLine("    done")
+                appendLine($$"    while IFS= read -r line; do case \"$line\" in CapEff:*) printf '%s\\n' \"$line\" ;; " +
+                        "esac; done </proc/self/status")
+                appendLine($$"    while IFS= read -r line; do case \"$line\" in *' /proc '*) printf '%s\\n' \"$line\" ;; " +
+                        "esac; done </proc/self/mountinfo")
+                appendLine("  ) >&2")
+                appendLine("  ${RootProcessExit.STARTUP_MARKER_OPEN_FAILED.shellFailureCommand}")
+                appendLine("}")
                 append(relocationScript)
                 if (resolveInRoot) {
                     appendLine("app_process_path=\"$(/system/bin/readlink -f " +
