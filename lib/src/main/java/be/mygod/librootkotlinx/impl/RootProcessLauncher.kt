@@ -49,6 +49,7 @@ internal class RootProcessLauncher(
                 packageCodePath = packageCodePath,
                 niceName = niceName,
                 markerPath = marker.markerPath,
+                markerInode = marker.markerInode,
                 ownershipSocketName = ownershipSocketName,
                 handoffAuthority = handoffAuthority,
                 handoffToken = handoffToken,
@@ -187,6 +188,7 @@ internal class RootProcessLauncher(
             packageCodePath: String,
             niceName: String,
             markerPath: String,
+            markerInode: Long,
             ownershipSocketName: String,
             handoffAuthority: String,
             handoffToken: String,
@@ -213,10 +215,38 @@ internal class RootProcessLauncher(
                 niceName = niceName,
             )
             val args = " $packageName $userId $ownershipSocketName $handoffAuthority $handoffToken"
+            val appProc = "/proc/${android.os.Process.myPid()}"
             return buildString {
+                // A shell left over from a cancelled launch can run this after the app closed that marker and reused
+                // its number. Opening without truncation and writing only once the shell's own fd 3 reads as this
+                // launch's pipe keeps such a shell from writing into or truncating anything but that pipe. It can
+                // still open whatever reused the number, which can block on a pipe without readers or reopen a
+                // device node, but it closes that without writing.
                 // command removes exec's special-builtin failure semantics, so a redirection error reaches the handler.
-                appendLine("command exec 3>$markerPath || " +
-                        RootProcessExit.STARTUP_MARKER_OPEN_FAILED.shellFailureCommand)
+                appendLine("command exec 3>>$markerPath && " +
+                        $$"marker_link=\"$(/system/bin/readlink /proc/$$/fd/3)\" && " +
+                        $$"[ \"$marker_link\" = 'pipe:[$${markerInode}]' ] || {")
+                appendLine("  command exec 3>&-")
+                // Failure-only diagnostics for an unusable marker, written to stderr so that they reach the startup
+                // exit failure message: credentials, app procfs visibility, the link the shell opened, namespaces,
+                // effective capabilities, and the /proc mount options (hidepid). They run in a subshell before the
+                // unchanged failure command, so nothing they run into can change its exit status; /proc/self reads
+                // are filtered with mksh builtins.
+                appendLine("  (")
+                appendLine("    id")
+                appendLine("    ls -ld $appProc $appProc/fd $markerPath")
+                appendLine($$"    printf 'fd3=%s expected=%s\\n' \"$marker_link\" 'pipe:[$${markerInode}]'")
+                appendLine("    for ns in pid mnt; do")
+                appendLine($$"      printf 'ns/%s self=%s app=%s\\n' \"$ns\" \"$(readlink /proc/self/ns/$ns)\" " +
+                        $$"\"$(readlink $${appProc}/ns/$ns)\"")
+                appendLine("    done")
+                appendLine($$"    while IFS= read -r line; do case \"$line\" in CapEff:*) printf '%s\\n' \"$line\" ;; " +
+                        "esac; done </proc/self/status")
+                appendLine($$"    while IFS= read -r line; do case \"$line\" in *' /proc '*) printf '%s\\n' \"$line\" ;; " +
+                        "esac; done </proc/self/mountinfo")
+                appendLine("  ) >&2")
+                appendLine("  ${RootProcessExit.STARTUP_MARKER_OPEN_FAILED.shellFailureCommand}")
+                appendLine("}")
                 append(relocationScript)
                 if (resolveInRoot) {
                     appendLine("app_process_path=\"$(/system/bin/readlink -f " +
